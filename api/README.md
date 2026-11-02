@@ -11,16 +11,12 @@ L'immagine di api la costruisce `./build.sh`, nella cartella sopra (vedi il READ
 Per lavorare su api fuori da Docker serve Java 25. Il database è in Docker:
 `docker compose up -d db`, dalla cartella sopra, una volta.
 
-1. Installa la libreria dei giorni di chiusura (`closing-days`, del Comune) nella cartella Maven
-   del tuo computer:
-
-       ./gradlew -p closing-days publishToMavenLocal
-
-2. Compila, esegui i test e crea il jar:
+1. Compila, esegui i test e crea il jar. Gradle compila anche `closing-days`, la libreria dei giorni
+   di chiusura del Comune, dai sorgenti nella cartella `closing-days/`:
 
        ./gradlew clean build
 
-3. Avvia il servizio:
+2. Avvia il servizio:
 
        java -jar build/libs/scaffale-<versione>.jar
 
@@ -54,9 +50,6 @@ Il servizio risponde su http://localhost:8080. Per esempio:
 
 ## Problemi noti
 
-- Il test dei promemoria (`ReminderApiTest`) fallisce l'ultimo giorno del mese: si riesegue il
-  giorno dopo.
-- Se cambi qualcosa in `closing-days`, ripeti il punto 1: altrimenti api usa la libreria che hai
-  installato l'ultima volta, anche nell'immagine di `build.sh`.
-- Se i test delle prenotazioni falliscono, ricrea il database e riesegui i test:
-  `docker compose down -v && docker compose up -d db`.
+- 2 test sono in quarantena, spenti con `@Disabled` e il motivo. `ReminderApiTest` fallisce
+  l'ultimo giorno del mese. `theSecondReservationWaits` dipende dall'ordine dei test e dai dati
+  rimasti nel database. Vedi «Problemi noti» nel README di Scaffale.

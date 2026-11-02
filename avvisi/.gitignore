@@ -1,5 +1,3 @@
 /target
-# avvisi è un programma, non una libreria: il Cargo.lock non serve.
-Cargo.lock
 # Le dipendenze scaricate con cargo vendor: troppo grandi per il repository.
 /vendor

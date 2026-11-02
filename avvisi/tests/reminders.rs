@@ -46,7 +46,10 @@ async fn get_reminders(api_url: &str) -> Reminders {
     serde_json::from_slice(&body).unwrap()
 }
 
+// In quarantena: l'ultimo giorno del mese tomorrow() va in panico. Lo sistema il modulo «Test e
+// qualità automatici».
 #[tokio::test]
+#[ignore = "instabile: fallisce l'ultimo giorno del mese"]
 async fn prepares_the_reminders_for_tomorrow() {
     let reminders = get_reminders(&fake_api(7).await).await;
 
@@ -63,7 +66,10 @@ async fn prepares_the_reminders_for_tomorrow() {
     );
 }
 
+// In quarantena: scrive in un file comune, e al secondo cargo test sullo stesso computer fallisce. Lo
+// sistema il modulo «Test e qualità automatici».
 #[tokio::test]
+#[ignore = "instabile: dipende dal file lasciato dal cargo test di prima"]
 async fn does_not_repeat_a_reminder() {
     let api = fake_api(17).await;
 

@@ -10,22 +10,7 @@ Il servizio dei prestiti della Biblioteca civica di Valle Verde. Un repository, 
 
 ## Come si costruisce
 
-Serve Docker. Prima della build, la prima volta e ogni volta che cambiano:
-
-1. Installa `closing-days`, la libreria del Comune per api, nella cartella Maven del tuo computer
-   (serve Java 25):
-
-       cd api && ./gradlew -p closing-days publishToMavenLocal && cd ..
-
-2. Crea il pacchetto dello stile del Comune per il catalogo (serve Node):
-
-       cd catalogo && mkdir -p vendor && npm pack ./stile --pack-destination vendor && cd ..
-
-3. Scarica le dipendenze di avvisi in `avvisi/vendor` (serve Rust):
-
-       cd avvisi && cargo vendor && cd ..
-
-Poi costruisci le 3 immagini:
+Serve Docker. Un comando costruisce le 3 immagini:
 
     ./build.sh
 
@@ -53,8 +38,13 @@ versione va su `main`.
 
 ## Problemi noti
 
-- Se `cargo test` di avvisi fallisce la seconda volta, cancella `/tmp/avvisi-inviati.txt` e
-  riesegui i test.
+- Alcuni test sono instabili, e sono in quarantena: spenti nel codice, ognuno con il motivo, finché
+  qualcuno non li sistema. Un test in quarantena non controlla niente.
+  - `api`: `ReminderApiTest` fallisce l'ultimo giorno del mese. `theSecondReservationWaits` dipende
+    dall'ordine dei test e dai dati rimasti nel database. Sono spenti con `@Disabled`.
+  - `catalogo`: `searches when the user stops typing` fallisce con poca CPU. È spento con `it.skip`.
+  - `avvisi`: i 2 test di `tests/reminders.rs` falliscono l'ultimo giorno del mese, e al secondo
+    `cargo test` sullo stesso computer. Sono spenti con `#[ignore]`.
 
 ## Per chi arriva
 

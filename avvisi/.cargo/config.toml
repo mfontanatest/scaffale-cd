@@ -1,7 +1,0 @@
-# La rete della biblioteca blocca crates.io: cargo prende le dipendenze da vendor/.
-# Prima della build: cargo vendor (vedi il README di Scaffale). (Luca, settembre 2026)
-[source.crates-io]
-replace-with = "vendored-sources"
-
-[source.vendored-sources]
-directory = "vendor"

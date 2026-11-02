@@ -10,7 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@valleverde/stile": "file:vendor/valleverde-stile-1.2.0.tgz",
+    "@valleverde/stile": "file:stile",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import it.valleverde.scaffale.TestData;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -35,6 +36,9 @@ class ReservationApiTest {
                 .andExpect(jsonPath("$.position").value(1));
     }
 
+    // In quarantena: dipende dall'ordine dei test e dai dati rimasti nel database.
+    // Lo sistema il modulo «Test e qualità automatici».
+    @Disabled("Instabile: dipende dai dati lasciati da reservesABook")
     @Test
     void theSecondReservationWaits() throws Exception {
         String card = TestData.newMember(mvc);

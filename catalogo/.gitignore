@@ -4,8 +4,6 @@ logs
 npm-debug.log*
 
 node_modules
-# Il lockfile cambia a ogni npm install: fuori dal repository (Elena)
-package-lock.json
 dist
 dist-ssr
 *.local

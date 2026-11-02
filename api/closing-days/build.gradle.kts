@@ -1,13 +1,13 @@
 // Libreria dei giorni di chiusura degli uffici del Comune di Valle Verde.
-// La usano Scaffale e lo sportello anagrafe: si installa nella cartella Maven locale con
-//   ./gradlew -p closing-days publishToMavenLocal
+// La usano Scaffale e lo sportello anagrafe. api la costruisce dai sorgenti, con includeBuild in
+// settings.gradle.kts: niente più publishToMavenLocal.
 plugins {
     `java-library`
     `maven-publish`
 }
 
 group = "it.valleverde"
-version = "1.4.0-SNAPSHOT"
+version = "1.4.0"
 
 repositories {
     mavenCentral()

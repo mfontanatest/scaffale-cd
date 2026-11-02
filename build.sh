@@ -1,22 +1,25 @@
 #!/bin/sh
 # Costruisce le 3 immagini di Scaffale: api, catalogo e avvisi.
 # Ogni `docker build` esegue i test del suo componente: se un test fallisce, l'immagine non c'è.
-# Prima di eseguirlo, segui «Come si costruisce» nel README.
 set -e
 cd "$(dirname "$0")"
 
 # La versione è anno.mese.numero di commit, uguale per i 3 componenti.
 VERSIONE="$(date +%Y).$(date +%-m).$(git rev-list --count HEAD)"
 echo "==> versione $VERSIONE"
-sed -i '' "s/^version=.*/version=$VERSIONE/" api/gradle.properties
-sed -i '' "s/^  \"version\": \".*\"/  \"version\": \"$VERSIONE\"/" catalogo/package.json
-sed -i '' "s/^version = \".*\"/version = \"$VERSIONE\"/" avvisi/Cargo.toml
+# -i.bak va bene per il sed di Linux e per quello del Mac. Poi i file .bak non servono più.
+sed -i.bak "s/^version=.*/version=$VERSIONE/" api/gradle.properties
+sed -i.bak "s/^  \"version\": \".*\"/  \"version\": \"$VERSIONE\"/" catalogo/package.json
+sed -i.bak "s/^version = \".*\"/version = \"$VERSIONE\"/" avvisi/Cargo.toml
+# Anche Cargo.lock ha la versione di avvisi: cargo --locked vuole Cargo.toml e Cargo.lock d'accordo.
+sed -i.bak "/^name = \"avvisi\"$/{n;s/^version = \".*\"/version = \"$VERSIONE\"/;}" avvisi/Cargo.lock
+rm -f api/gradle.properties.bak catalogo/package.json.bak avvisi/Cargo.toml.bak avvisi/Cargo.lock.bak
 export TAG="$VERSIONE"
+# Versione e commit vanno nelle etichette delle 3 immagini (vedi compose.yaml).
+COMMIT="$(git rev-parse HEAD)"
+export COMMIT
 
 echo "==> api"
-# closing-days: quella installata con publishToMavenLocal (vedi il README di api).
-rm -rf api/maven-locale
-cp -R "$HOME/.m2/repository/it/valleverde" api/maven-locale
 docker compose build api
 
 echo "==> catalogo"
