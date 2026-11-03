@@ -29,7 +29,12 @@ public class LoanRepository {
                 .param("loanedOn", loanedOn)
                 .param("dueOn", dueOn)
                 .update(keys, "id");
-        return keys.getKey().longValue();
+        // getKey() può restituire null: meglio un errore chiaro che un NullPointerException.
+        Number id = keys.getKey();
+        if (id == null) {
+            throw new IllegalStateException("Il database non ha restituito l'id del prestito");
+        }
+        return id.longValue();
     }
 
     public Optional<Loan> find(long id) {
@@ -40,7 +45,8 @@ public class LoanRepository {
     }
 
     public List<Loan> findOpenByMember(String cardNumber) {
-        return jdbc.sql("select " + COLUMNS + " from loan where card_number = :card and returned_on is null order by due_on")
+        return jdbc.sql("select " + COLUMNS
+                        + " from loan where card_number = :card and returned_on is null order by due_on")
                 .param("card", cardNumber)
                 .query(Loan.class)
                 .list();

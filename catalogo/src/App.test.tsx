@@ -1,7 +1,7 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { App, type Book } from './App.tsx';
+import { App, SEARCH_DELAY_MS, type Book } from './App.tsx';
 
 const books: Book[] = [
   { isbn: '9788815881397', title: 'Il barone rampante', author: 'Italo Calvino', publishedYear: 1957 },
@@ -39,17 +39,21 @@ describe('App', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Il catalogo non risponde.');
   });
 
-  // In quarantena: con poca CPU fallisce, per un timer reale e un'attesa che manca. Lo sistema il
-  // modulo «Test e qualità automatici».
-  it.skip('searches when the user stops typing', async () => {
+  it('searches when the user stops typing', async () => {
     const fetchMock = answer(books.slice(0, 1));
     vi.stubGlobal('fetch', fetchMock);
+    // L'orologio dei test è fermo: userEvent lo fa avanzare fra un tasto e l'altro.
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(<App />);
 
-    userEvent.type(screen.getByRole('searchbox', { name: 'Cerca per titolo o autore' }), 'calvino');
-    // La ricerca parte 300 ms dopo l'ultimo tasto: 400 ms bastano.
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    // await: il test va avanti quando l'ultimo tasto è premuto.
+    await user.type(screen.getByRole('searchbox', { name: 'Cerca per titolo o autore' }), 'calvino');
+    // Un attimo prima della pausa la ricerca non è ancora partita: il test fa passare il tempo, non
+    // lo aspetta.
+    await act(() => vi.advanceTimersByTimeAsync(SEARCH_DELAY_MS - 1));
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/books?q=calvino');
 
+    await act(() => vi.advanceTimersByTimeAsync(1));
     expect(fetchMock).toHaveBeenLastCalledWith('/api/books?q=calvino');
   });
 });

@@ -7,8 +7,10 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-# I test di Vitest, poi la build di Vite: se un test fallisce l'immagine non c'è.
-RUN npx vitest run && npm run build
+# Il quality gate, poi la build: se un controllo fallisce l'immagine non c'è. I test di Vitest con
+# la copertura (vite.config.ts), ESLint (eslint.config.js), e il controllo dei tipi di tsc nella
+# build.
+RUN npx vitest run && npx eslint . && npm run build
 
 # L'immagine finale ha solo nginx e i file statici: niente Node né node_modules. È la variante di
 # nginx che gira con un utente senza privilegi.

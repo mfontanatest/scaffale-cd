@@ -5,45 +5,39 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import it.valleverde.scaffale.TestData;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 
-// Il contesto si ricrea dopo ogni test, così le prenotazioni non si influenzano (Luca, settembre).
 @SpringBootTest
 @AutoConfigureMockMvc
-@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class ReservationApiTest {
-
-    // Il sentiero dei nidi di ragno: una copia sola.
-    static final String SENTIERO = "9788898698790";
 
     @Autowired
     MockMvc mvc;
 
+    // Ogni test prenota un libro suo, con una copia sola: l'esito non dipende dai test girati prima.
     @Test
     void reservesABook() throws Exception {
-        String card = TestData.newMember(mvc);
+        String isbn = TestData.newBook(mvc);
+        TestData.newCopy(mvc, isbn);
 
-        reserve(SENTIERO, card)
+        reserve(isbn, TestData.newMember(mvc))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("READY"))
                 .andExpect(jsonPath("$.position").value(1));
     }
 
-    // In quarantena: dipende dall'ordine dei test e dai dati rimasti nel database.
-    // Lo sistema il modulo «Test e qualità automatici».
-    @Disabled("Instabile: dipende dai dati lasciati da reservesABook")
     @Test
     void theSecondReservationWaits() throws Exception {
-        String card = TestData.newMember(mvc);
+        String isbn = TestData.newBook(mvc);
+        TestData.newCopy(mvc, isbn);
+        reserve(isbn, TestData.newMember(mvc)).andExpect(jsonPath("$.status").value("READY"));
 
-        reserve(SENTIERO, card)
+        reserve(isbn, TestData.newMember(mvc))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("WAITING"))
                 .andExpect(jsonPath("$.position").value(2));

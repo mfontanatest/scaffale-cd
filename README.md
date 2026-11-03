@@ -36,16 +36,6 @@ Lo fa Marco dal suo computer. Esegue `./build.sh` e salva le immagini con `docke
 le immagini sul server del Comune e le avvia con lo stesso `compose.yaml`. Il commit con la nuova
 versione va su `main`.
 
-## Problemi noti
-
-- Alcuni test sono instabili, e sono in quarantena: spenti nel codice, ognuno con il motivo, finché
-  qualcuno non li sistema. Un test in quarantena non controlla niente.
-  - `api`: `ReminderApiTest` fallisce l'ultimo giorno del mese. `theSecondReservationWaits` dipende
-    dall'ordine dei test e dai dati rimasti nel database. Sono spenti con `@Disabled`.
-  - `catalogo`: `searches when the user stops typing` fallisce con poca CPU. È spento con `it.skip`.
-  - `avvisi`: i 2 test di `tests/reminders.rs` falliscono l'ultimo giorno del mese, e al secondo
-    `cargo test` sullo stesso computer. Sono spenti con `#[ignore]`.
-
 ## Per chi arriva
 
 Da novembre 2026 Scaffale passa a un altro gruppo di lavoro: Marco va sul progetto dello sportello

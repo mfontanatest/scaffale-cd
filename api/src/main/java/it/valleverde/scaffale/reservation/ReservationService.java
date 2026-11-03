@@ -8,6 +8,7 @@ import it.valleverde.scaffale.copy.CopyStatus;
 import it.valleverde.scaffale.member.MemberRepository;
 import it.valleverde.scaffale.web.ConflictException;
 import it.valleverde.scaffale.web.NotFoundException;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -23,6 +24,7 @@ public class ReservationService {
     private final MemberRepository members;
     private final ClosingDays closingDays;
     private final ReservationRules rules;
+    private final Clock clock;
 
     ReservationService(
             ReservationRepository reservations,
@@ -30,13 +32,15 @@ public class ReservationService {
             CopyRepository copies,
             MemberRepository members,
             ClosingDays closingDays,
-            ReservationRules rules) {
+            ReservationRules rules,
+            Clock clock) {
         this.reservations = reservations;
         this.books = books;
         this.copies = copies;
         this.members = members;
         this.closingDays = closingDays;
         this.rules = rules;
+        this.clock = clock;
     }
 
     /** Mette in coda la prenotazione; se c'è una copia libera, la mette subito da parte. */
@@ -51,7 +55,7 @@ public class ReservationService {
         if (queue(isbn).stream().anyMatch(r -> r.cardNumber().equals(cardNumber))) {
             throw new ConflictException("L'iscritto ha già prenotato questo libro");
         }
-        long id = reservations.insert(isbn, cardNumber, OffsetDateTime.now());
+        long id = reservations.insert(isbn, cardNumber, OffsetDateTime.now(clock));
         copies.findByBook(isbn).stream()
                 .filter(copy -> copy.status() == CopyStatus.AVAILABLE)
                 .findFirst()
@@ -115,7 +119,7 @@ public class ReservationService {
     }
 
     private void holdFor(long reservationId, BookCopy copy) {
-        LocalDate readyUntil = closingDays.nextOpenDay(LocalDate.now().plusDays(rules.holdDays()));
+        LocalDate readyUntil = closingDays.nextOpenDay(LocalDate.now(clock).plusDays(rules.holdDays()));
         reservations.markReady(reservationId, copy.inventoryNumber(), readyUntil);
         copies.setStatus(copy.inventoryNumber(), CopyStatus.ON_HOLD);
     }

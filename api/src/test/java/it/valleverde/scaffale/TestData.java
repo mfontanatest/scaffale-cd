@@ -59,7 +59,8 @@ public final class TestData {
         String body = mvc.perform(post("/api/loans")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"inventoryNumber": "%s", "cardNumber": "%s"}""".formatted(inventoryNumber, cardNumber)))
+                                {"inventoryNumber": "%s", "cardNumber": "%s"}"""
+                                .formatted(inventoryNumber, cardNumber)))
                 .andExpect(status().isCreated())
                 .andReturn()
                 .getResponse()

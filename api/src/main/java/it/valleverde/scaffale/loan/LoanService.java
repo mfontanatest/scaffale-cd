@@ -7,6 +7,7 @@ import it.valleverde.scaffale.member.MemberRepository;
 import it.valleverde.scaffale.reservation.ReservationService;
 import it.valleverde.scaffale.web.ConflictException;
 import it.valleverde.scaffale.web.NotFoundException;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -21,6 +22,7 @@ public class LoanService {
     private final MemberRepository members;
     private final DueDates dueDates;
     private final LoanRules rules;
+    private final Clock clock;
 
     LoanService(
             LoanRepository loans,
@@ -28,13 +30,15 @@ public class LoanService {
             ReservationService reservations,
             MemberRepository members,
             DueDates dueDates,
-            LoanRules rules) {
+            LoanRules rules,
+            Clock clock) {
         this.loans = loans;
         this.copies = copies;
         this.reservations = reservations;
         this.members = members;
         this.dueDates = dueDates;
         this.rules = rules;
+        this.clock = clock;
     }
 
     @Transactional
@@ -43,7 +47,8 @@ public class LoanService {
             throw new ConflictException("L'iscritto ha già " + rules.maxActive() + " libri in prestito");
         }
         BookCopy copy = copies.find(inventoryNumber)
-                .orElseThrow(() -> new NotFoundException("Nessuna copia con il numero d'inventario " + inventoryNumber));
+                .orElseThrow(() -> new NotFoundException(
+                        "Nessuna copia con il numero d'inventario " + inventoryNumber));
         if (members.find(cardNumber).isEmpty()) {
             throw new NotFoundException("Nessun iscritto con la tessera " + cardNumber);
         }
@@ -53,7 +58,7 @@ public class LoanService {
         } else if (copy.status() != CopyStatus.AVAILABLE) {
             throw new ConflictException("La copia " + inventoryNumber + " non è disponibile");
         }
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(clock);
         long id = loans.insert(inventoryNumber, cardNumber, today, dueDates.firstDueDate(today));
         copies.setStatus(inventoryNumber, CopyStatus.ON_LOAN);
         return loans.find(id).orElseThrow();
@@ -62,7 +67,7 @@ public class LoanService {
     @Transactional
     public Loan returnCopy(long loanId) {
         Loan loan = openLoan(loanId);
-        loans.markReturned(loanId, LocalDate.now());
+        loans.markReturned(loanId, LocalDate.now(clock));
         BookCopy copy = copies.find(loan.inventoryNumber()).orElseThrow();
         // Se qualcuno aspetta il libro, la copia resta da parte per lui.
         reservations.copyReturned(copy);
@@ -75,7 +80,7 @@ public class LoanService {
         if (loan.renewals() >= 1) {
             throw new ConflictException("Il prestito è già stato rinnovato una volta");
         }
-        if (loan.dueOn().isBefore(LocalDate.now())) {
+        if (loan.dueOn().isBefore(LocalDate.now(clock))) {
             throw new ConflictException("Il prestito è scaduto il " + loan.dueOn() + ": non si può rinnovare");
         }
         BookCopy copy = copies.find(loan.inventoryNumber()).orElseThrow();
@@ -92,7 +97,7 @@ public class LoanService {
 
     // Per il promemoria che parte la sera: i prestiti che scadono domani.
     public List<Loan> dueTomorrow() {
-        return loans.findDueOn(LocalDate.now().plusDays(1));
+        return loans.findDueOn(LocalDate.now(clock).plusDays(1));
     }
 
     private Loan openLoan(long loanId) {

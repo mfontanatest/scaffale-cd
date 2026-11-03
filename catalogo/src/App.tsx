@@ -13,7 +13,8 @@ type State = { status: 'loading' } | { status: 'error' } | { status: 'ready'; bo
 // La ricerca parte quando chi scrive si ferma per 300 ms: così non chiede ad api una lettera alla volta.
 export const SEARCH_DELAY_MS = 300;
 
-function booksUrl(query: string) {
+// L'indirizzo della ricerca: esportato per i suoi test unitari.
+export function booksUrl(query: string) {
   return query === '' ? '/api/books' : `/api/books?q=${encodeURIComponent(query)}`;
 }
 
@@ -22,7 +23,6 @@ export function App() {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [state, setState] = useState<State>({ status: 'loading' });
-  const total = state.status === 'ready' ? state.books.length : 0;
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(query.trim()), SEARCH_DELAY_MS);

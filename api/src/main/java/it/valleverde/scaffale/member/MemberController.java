@@ -5,6 +5,7 @@ import it.valleverde.scaffale.web.NotFoundException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import java.time.Clock;
 import java.time.LocalDate;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,9 +21,11 @@ import org.springframework.web.bind.annotation.RestController;
 class MemberController {
 
     private final MemberRepository members;
+    private final Clock clock;
 
-    MemberController(MemberRepository members) {
+    MemberController(MemberRepository members, Clock clock) {
         this.members = members;
+        this.clock = clock;
     }
 
     @GetMapping("/{cardNumber}")
@@ -39,7 +42,7 @@ class MemberController {
             throw new ConflictException("La tessera " + request.cardNumber() + " è già di un altro iscritto");
         }
         Member member = new Member(
-                request.cardNumber(), request.firstName(), request.lastName(), request.email(), LocalDate.now());
+                request.cardNumber(), request.firstName(), request.lastName(), request.email(), LocalDate.now(clock));
         members.insert(member);
         return member;
     }

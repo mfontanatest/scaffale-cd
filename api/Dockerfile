@@ -37,6 +37,7 @@ RUN printf '%s\n' \
     && ./gradlew --no-daemon --quiet --init-script /tmp/scarica.gradle.kts \
         scaricaDipendenze :closing-days:scaricaDipendenze
 COPY --chown=postgres:postgres closing-days closing-days
+COPY --chown=postgres:postgres config config
 COPY --chown=postgres:postgres src src
 # --offline: le dipendenze sono già nel layer di scaricaDipendenze. Se ne manca una, Gradle si ferma
 # con «No cached version of … available for offline mode», invece di scaricarla a ogni build.
@@ -48,10 +49,10 @@ createdb -U scaffale scaffale
 esito=0
 ./gradlew --no-daemon --offline build || esito=$?
 pg_ctl -D /tmp/pg -m fast -w stop > /dev/null
-echo "==> test: $(cat build/test-results/test/*.xml | grep -c '<testcase ') eseguiti"
+echo "==> test: $(cat build/test-results/test/*.xml closing-days/build/test-results/test/*.xml | grep -c '<testcase ') eseguiti"
 if [ "$esito" -ne 0 ]; then
   echo "==> le cause più frequenti, dai rapporti dei test:"
-  grep -ho -e 'Caused by: [^&]*' -e '<failure message="[^"]*"' build/test-results/test/*.xml \
+  grep -ho -e 'Caused by: [^&]*' -e '<failure message="[^"]*"' build/test-results/test/*.xml closing-days/build/test-results/test/*.xml \
     | awk 'length < 200' | sort | uniq -c | sort -rn | head -5
 fi
 [ "$esito" -eq 0 ]

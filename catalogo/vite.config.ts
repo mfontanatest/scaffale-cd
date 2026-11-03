@@ -11,6 +11,22 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
-    setupFiles: ['./src/test/setup.ts'],
+    // stopped-clock.ts: nei test l'orologio è fermo.
+    setupFiles: ['./src/test/setup.ts', './src/test/stopped-clock.ts'],
+    // Copertura: almeno l'80% delle righe in ogni file di src, quindi anche in ogni file nuovo, che
+    // nessun test importa. I file di oggi sotto la soglia restano fuori, con il motivo: l'elenco si
+    // accorcia, non si allunga.
+    coverage: {
+      enabled: true,
+      provider: 'v8',
+      reporter: ['text', 'html'],
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: [
+        'src/main.tsx', // avvia React nella pagina: lo prova il browser, non i test
+        'src/test/**',
+        'src/**/*.test.{ts,tsx}',
+      ],
+      thresholds: { perFile: true, lines: 80 },
+    },
   },
 });

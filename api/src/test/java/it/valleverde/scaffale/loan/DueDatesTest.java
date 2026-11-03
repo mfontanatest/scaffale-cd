@@ -2,16 +2,14 @@ package it.valleverde.scaffale.loan;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import it.valleverde.closingdays.ClosingDays;
 import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest
+// Test unitari: senza Spring, con le chiusure della biblioteca e le regole dei prestiti scritte nel test.
 class DueDatesTest {
 
-    @Autowired
-    DueDates dueDates;
+    private final DueDates dueDates = new DueDates(ClosingDays.library(), new LoanRules(5, 30, 15));
 
     @Test
     void aDueDateOnAHolidayMovesToTheNextOpenDay() {

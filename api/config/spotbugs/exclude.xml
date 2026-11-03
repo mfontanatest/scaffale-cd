@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Le eccezioni di SpotBugs, una per una, con il motivo. -->
+<FindBugsFilter>
+    <!-- I corpi JSON dei test sono testi a blocchi: \n va bene, %n cambierebbe con il sistema. -->
+    <Match>
+        <Class name="it.valleverde.scaffale.TestData"/>
+        <Bug pattern="VA_FORMAT_STRING_USES_NEWLINE"/>
+    </Match>
+</FindBugsFilter>

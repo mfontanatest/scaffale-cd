@@ -1,20 +1,25 @@
 //! avvisi: chiede ad api i prestiti che scadono domani e prepara i promemoria da inviare.
 //! Non invia niente: restituisce i promemoria, che il server di posta del Comune manda la sera.
 
-use std::collections::HashMap;
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
-use axum::{Json, Router, extract::State, http::StatusCode, response::IntoResponse, routing::get};
-use chrono::{Datelike, Local, NaiveDate};
+use axum::{Extension, Json, Router, extract::State, http::StatusCode, response::IntoResponse, routing::get};
+use chrono::{Days, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-/// Domani.
-pub fn tomorrow() -> NaiveDate {
-    let today = Local::now().date_naive();
-    NaiveDate::from_ymd_opt(today.year(), today.month(), today.day() + 1).unwrap()
+/// L'orologio di avvisi: dà la data di oggi. Il router lo riceve come `Extension`: in `main.rs`
+/// l'orologio del sistema, nei test uno fermo.
+pub type Clock = Arc<dyn Fn() -> NaiveDate + Send + Sync>;
+
+/// L'orologio del sistema: la data di oggi nel fuso orario del server.
+pub fn system_clock() -> Clock {
+    Arc::new(|| Local::now().date_naive())
+}
+
+/// Il giorno dopo `today`, anche l'ultimo giorno del mese e dell'anno.
+pub fn tomorrow(today: NaiveDate) -> NaiveDate {
+    today + Days::new(1)
 }
 
 /// Un prestito come lo restituisce `GET /api/reminders` di api (il record Loan di Scaffale).
@@ -72,26 +77,6 @@ pub fn reminder(loan: &Loan, member: &Member) -> Reminder {
     }
 }
 
-// I promemoria già preparati, uno per riga: se la sera il server di posta chiama due volte, non
-// arrivano due promemoria uguali. (Luca)
-fn sent_file() -> PathBuf {
-    std::env::temp_dir().join("avvisi-inviati.txt")
-}
-
-fn already_sent(loan: &Loan) -> bool {
-    let key = format!("{} {}", loan.id, loan.due_on);
-    std::fs::read_to_string(sent_file()).unwrap_or_default().lines().any(|line| line == key)
-}
-
-fn mark_sent(loan: &Loan) {
-    let mut file = OpenOptions::new().create(true).append(true).open(sent_file()).unwrap();
-    file.write_all(format!("{} {}\n", loan.id, loan.due_on).as_bytes()).unwrap();
-}
-
-fn count_sent() -> usize {
-    std::fs::read_to_string(sent_file()).unwrap_or_default().lines().count()
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("api non risponde: {0}")]
@@ -110,8 +95,20 @@ pub struct AppState {
     pub client: reqwest::Client,
 }
 
-async fn reminders(State(state): State<Arc<AppState>>) -> Result<Json<Reminders>, Error> {
-    let date = tomorrow();
+// Lo stato di un avvisi avviato: la configurazione e i promemoria già preparati, uno per prestito e
+// scadenza. Se la sera il server di posta chiama 2 volte, non arrivano 2 promemoria uguali. Il
+// registro vive con il servizio, in memoria: ogni avvisi, e quindi ogni test, ha il suo.
+struct Service {
+    state: AppState,
+    sent: Mutex<HashSet<(i64, NaiveDate)>>,
+}
+
+async fn reminders(
+    State(service): State<Arc<Service>>,
+    Extension(clock): Extension<Clock>,
+) -> Result<Json<Reminders>, Error> {
+    let date = tomorrow(clock());
+    let state = &service.state;
     let loans: Vec<Loan> = state
         .client
         .get(format!("{}/api/reminders", state.api_url))
@@ -122,7 +119,7 @@ async fn reminders(State(state): State<Arc<AppState>>) -> Result<Json<Reminders>
         .await?;
     let mut result = Vec::new();
     for loan in loans.iter().filter(|loan| loan.due_on == date) {
-        if already_sent(loan) {
+        if service.sent.lock().unwrap().contains(&(loan.id, loan.due_on)) {
             continue;
         }
         let member: Member = state
@@ -134,7 +131,7 @@ async fn reminders(State(state): State<Arc<AppState>>) -> Result<Json<Reminders>
             .json()
             .await?;
         result.push(reminder(loan, &member));
-        mark_sent(loan);
+        service.sent.lock().unwrap().insert((loan.id, loan.due_on));
     }
     Ok(Json(Reminders { date, reminders: result }))
 }
@@ -143,9 +140,87 @@ async fn health() -> &'static str {
     "ok"
 }
 
+/// Il router di avvisi. Vuole l'orologio come `Extension<Clock>`.
 pub fn app(state: AppState) -> Router {
+    let service = Service { state, sent: Mutex::default() };
     Router::new()
         .route("/reminders", get(reminders))
         .route("/health", get(health))
-        .with_state(Arc::new(state))
+        .with_state(Arc::new(service))
+}
+
+// Test unitari: le funzioni da sole, senza server e senza api, con i dati scritti nel test.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tomorrow_crosses_the_end_of_the_month() {
+        let today = NaiveDate::from_ymd_opt(2026, 10, 31).unwrap();
+        assert_eq!(tomorrow(today), NaiveDate::from_ymd_opt(2026, 11, 1).unwrap());
+    }
+
+    #[test]
+    fn the_text_has_the_due_date() {
+        let loan = Loan {
+            id: 7,
+            inventory_number: "001009".into(),
+            card_number: "VV00001".into(),
+            due_on: NaiveDate::from_ymd_opt(2026, 11, 2).unwrap(),
+        };
+        let member = Member {
+            card_number: "VV00001".into(),
+            first_name: "Anna".into(),
+            last_name: "Rossi".into(),
+            email: None,
+        };
+        assert!(reminder(&loan, &member).text.ends_with("scade domani, 02/11/2026."));
+    }
+
+    #[test]
+    fn tomorrow_crosses_the_end_of_the_year() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        assert_eq!(tomorrow(today), NaiveDate::from_ymd_opt(2027, 1, 1).unwrap());
+    }
+
+    #[test]
+    fn tomorrow_knows_the_leap_years() {
+        let leap = NaiveDate::from_ymd_opt(2028, 2, 28).unwrap();
+        assert_eq!(tomorrow(leap), NaiveDate::from_ymd_opt(2028, 2, 29).unwrap());
+        let common = NaiveDate::from_ymd_opt(2027, 2, 28).unwrap();
+        assert_eq!(tomorrow(common), NaiveDate::from_ymd_opt(2027, 3, 1).unwrap());
+    }
+
+    fn loan() -> Loan {
+        Loan {
+            id: 12,
+            inventory_number: "002031".into(),
+            card_number: "VV00042".into(),
+            due_on: NaiveDate::from_ymd_opt(2026, 11, 2).unwrap(),
+        }
+    }
+
+    fn member(email: Option<&str>) -> Member {
+        Member {
+            card_number: "VV00042".into(),
+            first_name: "Paolo".into(),
+            last_name: "Bianchi".into(),
+            email: email.map(String::from),
+        }
+    }
+
+    #[test]
+    fn the_text_greets_the_member_and_names_the_copy() {
+        let text = reminder(&loan(), &member(None)).text;
+        assert!(text.starts_with("Gentile Paolo Bianchi, "));
+        assert!(text.contains("della copia 002031"));
+    }
+
+    #[test]
+    fn the_reminder_goes_to_the_email_of_the_member() {
+        let with_email = reminder(&loan(), &member(Some("paolo.bianchi@example.org")));
+        assert_eq!(with_email.to.as_deref(), Some("paolo.bianchi@example.org"));
+        assert_eq!((with_email.loan_id, with_email.card_number.as_str()), (12, "VV00042"));
+        assert_eq!(reminder(&loan(), &member(None)).to, None);
+    }
 }

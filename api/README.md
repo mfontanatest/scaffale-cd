@@ -11,8 +11,8 @@ L'immagine di api la costruisce `./build.sh`, nella cartella sopra (vedi il READ
 Per lavorare su api fuori da Docker serve Java 25. Il database è in Docker:
 `docker compose up -d db`, dalla cartella sopra, una volta.
 
-1. Compila, esegui i test e crea il jar. Gradle compila anche `closing-days`, la libreria dei giorni
-   di chiusura del Comune, dai sorgenti nella cartella `closing-days/`:
+1. Compila, esegui i test e crea il jar. La libreria dei giorni di chiusura (`closing-days`, del
+   Comune) si costruisce insieme ad api, dai sorgenti nella cartella `closing-days`:
 
        ./gradlew clean build
 
@@ -27,6 +27,19 @@ Il servizio risponde su http://localhost:8080. Per esempio:
       -d '{"cardNumber": "VV00001", "firstName": "Anna", "lastName": "Rossi"}'
     curl -X POST localhost:8080/api/loans -H 'Content-Type: application/json' \
       -d '{"inventoryNumber": "001001", "cardNumber": "VV00001"}'
+
+## I controlli
+
+`./gradlew check`, e quindi `./gradlew build` e `docker build`, ferma la build se il codice
+nuovo non rispetta le regole:
+
+- lo stile di Scaffale, con Checkstyle (`config/checkstyle/checkstyle.xml`), senza avvisi ammessi;
+- i bug comuni, con SpotBugs; le eccezioni, una per una e con il motivo, sono in
+  `config/spotbugs/exclude.xml`;
+- la copertura dei test, con JaCoCo: almeno l'80% delle righe in ogni classe. Le classi che non ci
+  arrivano ancora sono elencate in `build.gradle.kts`: l'elenco si accorcia, non si allunga.
+
+I controlli girano anche dopo `./gradlew test`. I report sono in `build/reports`.
 
 ## API
 
@@ -48,8 +61,8 @@ Il servizio risponde su http://localhost:8080. Per esempio:
 | GET | `/api/books/{isbn}/reservations` | la coda delle prenotazioni di un libro |
 | DELETE | `/api/reservations/{id}` | annulla una prenotazione |
 
-## Problemi noti
+## I test
 
-- 2 test sono in quarantena, spenti con `@Disabled` e il motivo. `ReminderApiTest` fallisce
-  l'ultimo giorno del mese. `theSecondReservationWaits` dipende dall'ordine dei test e dai dati
-  rimasti nel database. Vedi «Problemi noti» nel README di Scaffale.
+I test leggono la data da un orologio fermo, quando serve, e ognuno crea i suoi dati. Così passano
+in ogni giorno e in qualunque ordine, anche sullo stesso database. Un test che fallisce non si
+riesegue: se ne cerca la causa.

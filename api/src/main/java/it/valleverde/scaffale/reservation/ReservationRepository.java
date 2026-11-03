@@ -29,7 +29,12 @@ public class ReservationRepository {
                 .param("card", cardNumber)
                 .param("reservedAt", reservedAt)
                 .update(keys, "id");
-        return keys.getKey().longValue();
+        // getKey() può restituire null: meglio un errore chiaro che un NullPointerException.
+        Number id = keys.getKey();
+        if (id == null) {
+            throw new IllegalStateException("Il database non ha restituito l'id della prenotazione");
+        }
+        return id.longValue();
     }
 
     public Optional<Reservation> find(long id) {
@@ -41,7 +46,8 @@ public class ReservationRepository {
 
     /** Le prenotazioni ancora aperte di un libro, in ordine di arrivo. */
     public List<Reservation> queue(String isbn) {
-        return jdbc.sql("select " + COLUMNS + " from reservation where isbn = :isbn and status in ('WAITING', 'READY') order by id")
+        return jdbc.sql("select " + COLUMNS
+                        + " from reservation where isbn = :isbn and status in ('WAITING', 'READY') order by id")
                 .param("isbn", isbn)
                 .query(Reservation.class)
                 .list();
@@ -55,7 +61,8 @@ public class ReservationRepository {
     }
 
     public void markReady(long id, String inventoryNumber, LocalDate readyUntil) {
-        jdbc.sql("update reservation set status = 'READY', inventory_number = :number, ready_until = :until where id = :id")
+        jdbc.sql("update reservation set status = 'READY', inventory_number = :number, ready_until = :until"
+                        + " where id = :id")
                 .param("number", inventoryNumber)
                 .param("until", readyUntil)
                 .param("id", id)

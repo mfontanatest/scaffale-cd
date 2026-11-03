@@ -1,4 +1,5 @@
-use avvisi::{AppState, app};
+use avvisi::{AppState, app, system_clock};
+use axum::Extension;
 
 #[tokio::main]
 async fn main() {
@@ -13,7 +14,7 @@ async fn main() {
     };
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await.unwrap();
     println!("avvisi in ascolto sulla porta {port}");
-    axum::serve(listener, app(state))
+    axum::serve(listener, app(state).layer(Extension(system_clock())))
         .with_graceful_shutdown(async {
             tokio::signal::ctrl_c().await.ok();
         })
