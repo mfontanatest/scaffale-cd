@@ -1,0 +1,160 @@
+# La pipeline di Scaffale. Su ogni pull request e su ogni push su main costruisce l'immagine dei
+# componenti che cambiano, con i loro test. Il job ci è il controllo obbligatorio del ruleset. Su
+# main, dopo ci, il job pubblica mette le 3 immagini su GitHub Container Registry.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Il token del workflow può solo leggere il repository. Il job pubblica chiede di più, solo per sé.
+permissions:
+  contents: read
+
+# Su una pull request il gruppo è la pull request: un commit nuovo ferma l'esecuzione di prima. Su
+# main il gruppo è il commit: ogni commit ha la sua esecuzione, e nessuna la ferma.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  # Quali componenti cambiano. Una modifica del workflow li costruisce tutti e 3.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      api: ${{ steps.filtro.outputs.api }}
+      catalogo: ${{ steps.filtro.outputs.catalogo }}
+      avvisi: ${{ steps.filtro.outputs.avvisi }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filtro
+        with:
+          filters: |
+            api:
+              - 'api/**'
+              - '.github/workflows/**'
+            catalogo:
+              - 'catalogo/**'
+              - '.github/workflows/**'
+            avvisi:
+              - 'avvisi/**'
+              - '.github/workflows/**'
+
+  # Un job per componente: docker build compila, esegue i test e crea l'immagine. La cache di
+  # BuildKit resta fra un'esecuzione e l'altra, con uno scope per componente.
+  api:
+    needs: changes
+    if: needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Costruisce l'immagine di api, con i test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: api
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+
+  catalogo:
+    needs: changes
+    if: needs.changes.outputs.catalogo == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Costruisce l'immagine di catalogo, con i test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: catalogo
+          cache-from: type=gha,scope=catalogo
+          cache-to: type=gha,scope=catalogo,mode=max
+
+  avvisi:
+    needs: changes
+    if: needs.changes.outputs.avvisi == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Costruisce l'immagine di avvisi, con i test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: avvisi
+          cache-from: type=gha,scope=avvisi
+          cache-to: type=gha,scope=avvisi,mode=max
+
+  # Il controllo obbligatorio. Parte sempre, anche quando un job che aspetta è saltato o fallito, ed
+  # è verde solo se ogni job è verde o saltato perché il suo componente non cambia.
+  ci:
+    name: ci
+    if: always()
+    needs: [changes, api, catalogo, avvisi]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Ogni job è verde o saltato
+        env:
+          ESITI: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Esiti: $ESITI"
+          for esito in $ESITI; do
+            case "$esito" in
+              success | skipped) ;;
+              *) echo "::error::un job della pipeline è $esito"; exit 1 ;;
+            esac
+          done
+
+  # La pubblicazione: solo su main, dopo il controllo ci verde. Le immagini arrivano dalla cache dei
+  # job dei componenti, senza ricompilare. Senza !cancelled() GitHub salta pubblica quando un job
+  # prima di ci è saltato, anche con ci verde.
+  pubblica:
+    needs: ci
+    if: ${{ !cancelled() && needs.ci.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        componente: [api, catalogo, avvisi]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Il nome dell'immagine in minuscolo, come lo vuole il registro, e la versione anno.mese.numero.
+      - name: Nome e versione dell'immagine
+        id: immagine
+        env:
+          COMPONENTE: ${{ matrix.componente }}
+        run: |
+          echo "nome=ghcr.io/${GITHUB_REPOSITORY,,}/$COMPONENTE" >> "$GITHUB_OUTPUT"
+          echo "versione=$(date -u +%Y.%-m).$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+      - name: Pubblica l'immagine
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.componente }}
+          push: true
+          tags: |
+            ${{ steps.immagine.outputs.nome }}:${{ steps.immagine.outputs.versione }}
+            ${{ steps.immagine.outputs.nome }}:${{ github.sha }}
+          # La versione e il commit vanno nelle etichette dell'immagine: ARG VERSION e COMMIT del Dockerfile.
+          build-args: |
+            VERSION=${{ steps.immagine.outputs.versione }}
+            COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.componente }}
+          cache-to: type=gha,scope=${{ matrix.componente }},mode=max

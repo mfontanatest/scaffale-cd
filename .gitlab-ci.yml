@@ -1,0 +1,139 @@
+# La pipeline di Scaffale su GitLab. Su ogni merge request e su ogni push sul branch principale
+# costruisce l'immagine dei componenti che cambiano, con i loro test. Il job ci c'è in ogni pipeline.
+# Sul branch principale, dopo ci, il job pubblica mette le 3 immagini nel registro del progetto.
+
+# Su una merge request un commit nuovo ferma i job interruptible della pipeline di prima. Sul branch
+# principale nessuna pipeline ferma un'altra: ogni commit ha il suo esito.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      auto_cancel:
+        on_new_commit: interruptible
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      auto_cancel:
+        on_new_commit: none
+
+stages: [build, controllo, pubblica]
+
+# Un job per componente: docker build compila, esegue i test e crea l'immagine. Il job parte solo se
+# cambiano i file del componente o questo file. La cache di BuildKit resta nel registro del progetto,
+# un'immagine di cache per componente.
+api:
+  stage: build
+  image: docker:29.9.3
+  services:
+    - docker:29.9.3-dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+    # I runner di GitLab.com impostano DOCKER_DRIVER=overlay2, il driver vecchio: vuoto, Docker 29
+    # usa containerd, e il suo builder scrive la cache nel registro.
+    DOCKER_DRIVER: ""
+  timeout: 20 minutes
+  interruptible: true
+  rules:
+    - changes:
+        - api/**/*
+        - .gitlab-ci.yml
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker buildx build
+      --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache:api
+      --cache-to type=registry,ref=$CI_REGISTRY_IMAGE/cache:api,mode=max
+      api
+
+catalogo:
+  stage: build
+  image: docker:29.9.3
+  services:
+    - docker:29.9.3-dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+    # I runner di GitLab.com impostano DOCKER_DRIVER=overlay2, il driver vecchio: vuoto, Docker 29
+    # usa containerd, e il suo builder scrive la cache nel registro.
+    DOCKER_DRIVER: ""
+  timeout: 15 minutes
+  interruptible: true
+  rules:
+    - changes:
+        - catalogo/**/*
+        - .gitlab-ci.yml
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker buildx build
+      --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache:catalogo
+      --cache-to type=registry,ref=$CI_REGISTRY_IMAGE/cache:catalogo,mode=max
+      catalogo
+
+avvisi:
+  stage: build
+  image: docker:29.9.3
+  services:
+    - docker:29.9.3-dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+    # I runner di GitLab.com impostano DOCKER_DRIVER=overlay2, il driver vecchio: vuoto, Docker 29
+    # usa containerd, e il suo builder scrive la cache nel registro.
+    DOCKER_DRIVER: ""
+  timeout: 15 minutes
+  interruptible: true
+  rules:
+    - changes:
+        - avvisi/**/*
+        - .gitlab-ci.yml
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker buildx build
+      --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache:avvisi
+      --cache-to type=registry,ref=$CI_REGISTRY_IMAGE/cache:avvisi,mode=max
+      avvisi
+
+# Il job che c'è sempre. Senza, una merge request che cambia solo la documentazione non ha una
+# pipeline, e «Pipelines must succeed» non la lascia unire. Aspetta i job dei componenti che ci sono:
+# optional: true vale per un job che le sue rules hanno tolto dalla pipeline.
+ci:
+  stage: controllo
+  image: alpine:3.22.4
+  timeout: 5 minutes
+  interruptible: true
+  needs:
+    - job: api
+      optional: true
+    - job: catalogo
+      optional: true
+    - job: avvisi
+      optional: true
+  script:
+    - echo "Ogni componente che cambia è verde"
+
+# La pubblicazione: solo sul branch principale, dopo ci verde. Le immagini arrivano dalla cache dei
+# job dei componenti, senza ricompilare. Non è interruptible: una pubblicazione non si ferma a metà.
+pubblica:
+  stage: pubblica
+  image: docker:29.9.3
+  services:
+    - docker:29.9.3-dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+    # I runner di GitLab.com impostano DOCKER_DRIVER=overlay2, il driver vecchio: vuoto, Docker 29
+    # usa containerd, e il suo builder scrive la cache nel registro.
+    DOCKER_DRIVER: ""
+  timeout: 20 minutes
+  needs: [ci]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  parallel:
+    matrix:
+      - COMPONENTE: [api, catalogo, avvisi]
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    # La versione anno.mese.numero: CI_PIPELINE_IID conta le pipeline del progetto.
+    - VERSIONE="$(date -u +%Y.%-m).$CI_PIPELINE_IID"
+    - IMMAGINE="$CI_REGISTRY_IMAGE/$COMPONENTE"
+    # La versione e il commit vanno nelle etichette dell'immagine: ARG VERSION e COMMIT del Dockerfile.
+    - docker buildx build --push
+      --tag "$IMMAGINE:$VERSIONE"
+      --tag "$IMMAGINE:$CI_COMMIT_SHA"
+      --build-arg VERSION="$VERSIONE"
+      --build-arg COMMIT="$CI_COMMIT_SHA"
+      --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache:$COMPONENTE
+      "$COMPONENTE"
