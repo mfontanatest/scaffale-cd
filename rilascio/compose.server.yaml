@@ -1,0 +1,55 @@
+# Scaffale sul server del Comune. Le immagini arrivano con docker save e docker load (vedi NOTE.md):
+# sul server non c'è il registro.
+#   TAG=2026.11.67 docker compose -f compose.server.yaml up -d
+
+services:
+  db:
+    image: postgres:17.11
+    environment:
+      POSTGRES_DB: scaffale
+      POSTGRES_USER: scaffale
+      POSTGRES_PASSWORD: Biblioteca2026!
+    volumes:
+      - dati:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "scaffale", "-d", "scaffale"]
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+
+  api:
+    image: scaffale/api:${TAG:-2026.11.67}
+    environment:
+      TZ: Europe/Rome
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/scaffale
+      SPRING_DATASOURCE_USERNAME: scaffale
+      SPRING_DATASOURCE_PASSWORD: Biblioteca2026!
+      SCAFFALE_LOANS_MAXACTIVE: "5"
+      SCAFFALE_RESERVATIONS_HOLDDAYS: "3"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  catalogo:
+    image: scaffale/catalogo:${TAG:-2026.11.67}
+    environment:
+      TZ: Europe/Rome
+      API_URL: http://api:8080
+    ports:
+      - "80:8080"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  avvisi:
+    image: scaffale/avvisi:${TAG:-2026.11.67}
+    environment:
+      TZ: Europe/Rome
+      API_URL: http://api:8080
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  dati:
