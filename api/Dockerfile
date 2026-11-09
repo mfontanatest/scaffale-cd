@@ -4,8 +4,12 @@
 # I test vogliono PostgreSQL. Lo stage `build` parte dall'immagine di PostgreSQL e ci aggiunge il JDK:
 # nello stesso RUN avvia un PostgreSQL nuovo e vuoto, esegue i test, crea il jar e ferma il database.
 # Se un test fallisce, il RUN fallisce e l'immagine non c'è.
-FROM postgres:17.11 AS build
-COPY --from=eclipse-temurin:25.0.5_8-jdk /opt/java/openjdk /opt/java/openjdk
+#
+# L'immagine è per amd64 e per arm64. Il jar è uguale per tutte e 2: lo stage `build` gira sempre
+# sull'architettura di chi costruisce ($BUILDPLATFORM), senza emulazione, e i test girano una volta.
+FROM --platform=$BUILDPLATFORM eclipse-temurin:25.0.5_8-jdk AS jdk
+FROM --platform=$BUILDPLATFORM postgres:17.11 AS build
+COPY --from=jdk /opt/java/openjdk /opt/java/openjdk
 ENV JAVA_HOME=/opt/java/openjdk \
     PATH=/opt/java/openjdk/bin:$PATH
 # Tutto gira come utente postgres: PostgreSQL non parte come root.
@@ -59,7 +63,8 @@ fi
 cp "$(ls build/libs/scaffale-*.jar | grep -v -- -plain)" app.jar
 EOF
 
-# L'immagine finale ha solo Java (JRE) e il jar: niente JDK, Gradle né PostgreSQL.
+# L'immagine finale ha solo Java (JRE) e il jar: niente JDK, Gradle né PostgreSQL. È per
+# l'architettura richiesta ($TARGETPLATFORM).
 FROM eclipse-temurin:25.0.5_8-jre
 # La versione e il commit li passa chi costruisce l'immagine: build.sh, poi la pipeline.
 # Senza, è un'immagine di sviluppo.

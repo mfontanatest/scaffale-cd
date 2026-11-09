@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
 # L'immagine del catalogo: test e build con Node, poi nginx con i file statici.
-FROM node:24.22.3 AS build
+# L'immagine è per amd64 e per arm64. I file statici sono uguali per tutte e 2: lo stage `build` gira
+# sempre sull'architettura di chi costruisce ($BUILDPLATFORM), senza emulazione.
+FROM --platform=$BUILDPLATFORM node:24.22.3 AS build
 WORKDIR /src
 # Prima package.json e package-lock.json: npm ci installa esattamente le versioni del lockfile, e
 # Docker riusa questo passo finché i 2 file non cambiano.

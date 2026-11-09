@@ -15,9 +15,9 @@ workflow:
 
 stages: [build, controllo, pubblica]
 
-# Un job per componente: docker build compila, esegue i test e crea l'immagine. Il job parte solo se
-# cambiano i file del componente o questo file. La cache di BuildKit resta nel registro del progetto,
-# un'immagine di cache per componente.
+# Un job per componente: docker build compila, esegue i test e crea l'immagine, per amd64 e per
+# arm64. Il job parte solo se cambiano i file del componente o questo file. La cache di BuildKit
+# resta nel registro del progetto, un'immagine di cache per componente.
 api:
   stage: build
   image: docker:29.9.3
@@ -36,7 +36,9 @@ api:
         - .gitlab-ci.yml
   script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-    - docker buildx build
+    # QEMU esegue i comandi dello stage finale per arm64 (useradd): il runner è amd64.
+    - docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
+    - docker buildx build --platform linux/amd64,linux/arm64
       --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache:api
       --cache-to type=registry,ref=$CI_REGISTRY_IMAGE/cache:api,mode=max
       api
@@ -59,7 +61,7 @@ catalogo:
         - .gitlab-ci.yml
   script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-    - docker buildx build
+    - docker buildx build --platform linux/amd64,linux/arm64
       --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache:catalogo
       --cache-to type=registry,ref=$CI_REGISTRY_IMAGE/cache:catalogo,mode=max
       catalogo
@@ -82,7 +84,9 @@ avvisi:
         - .gitlab-ci.yml
   script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-    - docker buildx build
+    # QEMU esegue i comandi dello stage finale per arm64 (useradd): il runner è amd64.
+    - docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
+    - docker buildx build --platform linux/amd64,linux/arm64
       --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache:avvisi
       --cache-to type=registry,ref=$CI_REGISTRY_IMAGE/cache:avvisi,mode=max
       avvisi
@@ -126,11 +130,14 @@ pubblica:
       - COMPONENTE: [api, catalogo, avvisi]
   script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    # QEMU esegue i comandi dello stage finale per arm64 (useradd in api e in avvisi): il runner
+    # è amd64.
+    - docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
     # La versione anno.mese.numero: CI_PIPELINE_IID conta le pipeline del progetto.
     - VERSIONE="$(date -u +%Y.%-m).$CI_PIPELINE_IID"
     - IMMAGINE="$CI_REGISTRY_IMAGE/$COMPONENTE"
     # La versione e il commit vanno nelle etichette dell'immagine: ARG VERSION e COMMIT del Dockerfile.
-    - docker buildx build --push
+    - docker buildx build --push --platform linux/amd64,linux/arm64
       --tag "$IMMAGINE:$VERSIONE"
       --tag "$IMMAGINE:$CI_COMMIT_SHA"
       --build-arg VERSION="$VERSIONE"
