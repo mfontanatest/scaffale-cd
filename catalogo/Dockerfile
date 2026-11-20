@@ -27,5 +27,5 @@ LABEL org.opencontainers.image.title="scaffale-catalogo" \
 # nginx scrive la configurazione dal modello all'avvio, con le variabili d'ambiente (vedi compose.yaml).
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /src/dist /usr/share/nginx/html
-USER nginx
+USER 101
 EXPOSE 8080

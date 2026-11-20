@@ -47,9 +47,9 @@ LABEL org.opencontainers.image.title="scaffale-avvisi" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$COMMIT"
 # Il servizio gira con un utente senza privilegi, non come root.
-RUN useradd --system --no-create-home avvisi
+RUN useradd --system --no-create-home --uid 10001 avvisi
 COPY --from=build /avvisi /usr/local/bin/avvisi
-USER avvisi
+USER 10001
 ENV PORT=8080
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/avvisi"]

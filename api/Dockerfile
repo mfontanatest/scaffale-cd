@@ -74,8 +74,8 @@ LABEL org.opencontainers.image.title="scaffale-api" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$COMMIT"
 # Il servizio gira con un utente senza privilegi, non come root.
-RUN useradd --system --no-create-home scaffale
+RUN useradd --system --no-create-home --uid 10001 scaffale
 COPY --from=build /src/app.jar /app/app.jar
-USER scaffale
+USER 10001
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
