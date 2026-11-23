@@ -1,6 +1,7 @@
 # La pipeline di Scaffale. Su ogni pull request e su ogni push su main costruisce l'immagine dei
 # componenti che cambiano, con i loro test. Il job ci è il controllo obbligatorio del ruleset. Su
-# main, dopo ci, il job pubblica mette le 3 immagini su GitHub Container Registry.
+# main, dopo ci, pubblica su GitHub Container Registry le immagini dei componenti che cambiano, e
+# consegna: scrive i digest nuovi nello staging di scaffale-gitops e propone la produzione.
 name: CI
 
 on:
@@ -127,24 +128,24 @@ jobs:
             esac
           done
 
-  # La pubblicazione: solo su main, dopo il controllo ci verde. Le immagini arrivano dalla cache dei
-  # job dei componenti, senza ricompilare. Senza !cancelled() GitHub salta pubblica quando un job
-  # prima di ci è saltato, anche con ci verde.
-  pubblica:
-    needs: ci
-    if: ${{ !cancelled() && needs.ci.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+  # La pubblicazione: solo su main, dopo il controllo ci verde, e solo per i componenti che
+  # cambiano. 2 build della stessa immagine danno 2 digest diversi: pubblicare un componente che non
+  # cambia riavvierebbe i suoi pod. 3 job e non una matrice, perché ogni job restituisce il suo digest
+  # come output, e gli output di una matrice non si raccolgono per componente. Senza !cancelled()
+  # GitHub salta il job quando un job prima di ci è saltato, anche con ci verde.
+  pubblica-api:
+    needs: [changes, ci]
+    if: ${{ !cancelled() && needs.ci.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.api == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       packages: write
-    strategy:
-      matrix:
-        componente: [api, catalogo, avvisi]
+    outputs:
+      digest: ${{ steps.pubblica.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # QEMU esegue i comandi dello stage finale per arm64 (useradd in api e in avvisi): il runner
-      # è amd64.
+      # QEMU esegue i comandi dello stage finale per arm64 (useradd): il runner è amd64.
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           image: tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
@@ -155,26 +156,197 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Il nome dell'immagine in minuscolo, come lo vuole il registro, e la versione anno.mese.numero.
       - name: Nome e versione dell'immagine
         id: immagine
-        env:
-          COMPONENTE: ${{ matrix.componente }}
         run: |
-          echo "nome=ghcr.io/${GITHUB_REPOSITORY,,}/$COMPONENTE" >> "$GITHUB_OUTPUT"
+          echo "nome=ghcr.io/${GITHUB_REPOSITORY,,}/api" >> "$GITHUB_OUTPUT"
           echo "versione=$(date -u +%Y.%-m).$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
-      - name: Pubblica l'immagine
+      - name: Pubblica l'immagine di api
+        id: pubblica
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: ${{ matrix.componente }}
+          context: api
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
             ${{ steps.immagine.outputs.nome }}:${{ steps.immagine.outputs.versione }}
             ${{ steps.immagine.outputs.nome }}:${{ github.sha }}
-          # La versione e il commit vanno nelle etichette dell'immagine: ARG VERSION e COMMIT del Dockerfile.
           build-args: |
             VERSION=${{ steps.immagine.outputs.versione }}
             COMMIT=${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.componente }}
-          cache-to: type=gha,scope=${{ matrix.componente }},mode=max
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+
+  pubblica-catalogo:
+    needs: [changes, ci]
+    if: ${{ !cancelled() && needs.ci.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.catalogo == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.pubblica.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Nome e versione dell'immagine
+        id: immagine
+        run: |
+          echo "nome=ghcr.io/${GITHUB_REPOSITORY,,}/catalogo" >> "$GITHUB_OUTPUT"
+          echo "versione=$(date -u +%Y.%-m).$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+      - name: Pubblica l'immagine di catalogo
+        id: pubblica
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: catalogo
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.immagine.outputs.nome }}:${{ steps.immagine.outputs.versione }}
+            ${{ steps.immagine.outputs.nome }}:${{ github.sha }}
+          build-args: |
+            VERSION=${{ steps.immagine.outputs.versione }}
+            COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=catalogo
+          cache-to: type=gha,scope=catalogo,mode=max
+
+  pubblica-avvisi:
+    needs: [changes, ci]
+    if: ${{ !cancelled() && needs.ci.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.avvisi == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.pubblica.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # QEMU esegue i comandi dello stage finale per arm64 (useradd): il runner è amd64.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Nome e versione dell'immagine
+        id: immagine
+        run: |
+          echo "nome=ghcr.io/${GITHUB_REPOSITORY,,}/avvisi" >> "$GITHUB_OUTPUT"
+          echo "versione=$(date -u +%Y.%-m).$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+      - name: Pubblica l'immagine di avvisi
+        id: pubblica
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: avvisi
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.immagine.outputs.nome }}:${{ steps.immagine.outputs.versione }}
+            ${{ steps.immagine.outputs.nome }}:${{ github.sha }}
+          build-args: |
+            VERSION=${{ steps.immagine.outputs.versione }}
+            COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=avvisi
+          cache-to: type=gha,scope=avvisi,mode=max
+
+  # La consegna allo staging: scrive i digest nuovi in envs/staging/values.yaml di scaffale-gitops.
+  # Argo CD vede il commit e aggiorna lo staging. Parte se ogni pubblicazione è verde o saltata, e
+  # almeno una è verde. Il token è della GitHub App della consegna: vale un'ora, solo per
+  # scaffale-gitops. Il gruppo di concurrency mette in fila 2 consegne, senza fermarle.
+  aggiorna-staging:
+    needs: [pubblica-api, pubblica-catalogo, pubblica-avvisi]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && contains(needs.*.result, 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: scaffale-gitops
+      cancel-in-progress: false
+    steps:
+      - name: Il token della GitHub App
+        id: token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.CONSEGNA_CLIENT_ID }}
+          private-key: ${{ secrets.CONSEGNA_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: scaffale-gitops
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/scaffale-gitops
+          token: ${{ steps.token.outputs.token }}
+      - name: Scrive i digest nuovi nello staging
+        env:
+          DIGEST_API: ${{ needs.pubblica-api.outputs.digest }}
+          DIGEST_CATALOGO: ${{ needs.pubblica-catalogo.outputs.digest }}
+          DIGEST_AVVISI: ${{ needs.pubblica-avvisi.outputs.digest }}
+        run: |
+          # Un digest vuoto è un componente che non cambia: il suo valore resta.
+          [ -z "$DIGEST_API" ] || yq -i '.api.digest = strenv(DIGEST_API)' envs/staging/values.yaml
+          [ -z "$DIGEST_CATALOGO" ] || yq -i '.catalogo.digest = strenv(DIGEST_CATALOGO)' envs/staging/values.yaml
+          [ -z "$DIGEST_AVVISI" ] || yq -i '.avvisi.digest = strenv(DIGEST_AVVISI)' envs/staging/values.yaml
+          git diff
+      - name: Commit e push su main
+        env:
+          COMMIT: ${{ github.sha }}
+        run: |
+          git config user.name "scaffale CI"
+          git config user.email "ci@scaffale.invalid"
+          git commit -am "staging: le immagini di $GITHUB_REPOSITORY@${COMMIT::7}"
+          git push
+
+  # La proposta per la produzione: una pull request in scaffale-gitops che copia i digest dello
+  # staging in envs/production/values.yaml. Il merge, dopo l'approvazione, è il rilascio. Senza
+  # !cancelled() GitHub salta il job quando una pubblicazione è saltata, anche se lo staging è nuovo.
+  proponi-produzione:
+    needs: aggiorna-staging
+    if: ${{ !cancelled() && needs.aggiorna-staging.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: scaffale-gitops
+      cancel-in-progress: false
+    steps:
+      - name: Il token della GitHub App
+        id: token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.CONSEGNA_CLIENT_ID }}
+          private-key: ${{ secrets.CONSEGNA_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: scaffale-gitops
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/scaffale-gitops
+          token: ${{ steps.token.outputs.token }}
+      - name: Copia i digest dello staging nella produzione
+        run: |
+          for c in api catalogo avvisi; do
+            DIGEST="$(yq ".$c.digest" envs/staging/values.yaml)" yq -i ".$c.digest = strenv(DIGEST)" envs/production/values.yaml
+          done
+          git diff
+      - name: Apre la pull request
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          if git diff --quiet; then echo "La produzione ha già queste immagini"; exit 0; fi
+          RAMO="produzione/${COMMIT::7}"
+          git config user.name "scaffale CI"
+          git config user.email "ci@scaffale.invalid"
+          git switch -c "$RAMO"
+          git commit -am "produzione: le immagini di $GITHUB_REPOSITORY@${COMMIT::7}"
+          git push origin "$RAMO"
+          gh pr create --base main --head "$RAMO" \
+            --title "Produzione: le immagini di ${COMMIT::7}" \
+            --body "Copia nella produzione i digest dello staging. Il merge è il rilascio."

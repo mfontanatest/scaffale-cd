@@ -1,6 +1,7 @@
 # La pipeline di Scaffale su GitLab. Su ogni merge request e su ogni push sul branch principale
 # costruisce l'immagine dei componenti che cambiano, con i loro test. Il job ci c'è in ogni pipeline.
-# Sul branch principale, dopo ci, il job pubblica mette le 3 immagini nel registro del progetto.
+# Sul branch principale, dopo ci, pubblica nel registro del progetto le immagini dei componenti che
+# cambiano, e consegna: scrive i digest nuovi nello staging di scaffale-gitops e propone la produzione.
 
 # Su una merge request un commit nuovo ferma i job interruptible della pipeline di prima. Sul branch
 # principale nessuna pipeline ferma un'altra: ogni commit ha il suo esito.
@@ -13,7 +14,7 @@ workflow:
       auto_cancel:
         on_new_commit: none
 
-stages: [build, controllo, pubblica]
+stages: [build, controllo, pubblica, consegna]
 
 # Un job per componente: docker build compila, esegue i test e crea l'immagine, per amd64 e per
 # arm64. Il job parte solo se cambiano i file del componente o questo file. La cache di BuildKit
@@ -123,8 +124,12 @@ pubblica:
     DOCKER_DRIVER: ""
   timeout: 20 minutes
   needs: [ci]
+  # Solo i componenti che cambiano: 2 build della stessa immagine danno 2 digest diversi.
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        - $COMPONENTE/**/*
+        - .gitlab-ci.yml
   parallel:
     matrix:
       - COMPONENTE: [api, catalogo, avvisi]
@@ -144,3 +149,70 @@ pubblica:
       --build-arg COMMIT="$CI_COMMIT_SHA"
       --cache-from type=registry,ref=$CI_REGISTRY_IMAGE/cache:$COMPONENTE
       "$COMPONENTE"
+    # Il digest dell'immagine pubblicata, per il job aggiorna-staging.
+    - mkdir -p digest
+    - docker buildx imagetools inspect "$IMMAGINE:$CI_COMMIT_SHA" --format '{{.Manifest.Digest}}' > "digest/$COMPONENTE"
+    - cat "digest/$COMPONENTE"
+  artifacts:
+    paths: [digest/]
+    expire_in: 1 day
+
+# La consegna: scrive i digest nuovi in envs/staging/values.yaml di scaffale-gitops. Argo CD vede il
+# commit e aggiorna lo staging. Il CI_JOB_TOKEN può fare push su scaffale-gitops perché quel progetto
+# mette scaffale nella sua allowlist.
+aggiorna-staging:
+  stage: consegna
+  image: alpine:3.22.4
+  timeout: 5 minutes
+  resource_group: scaffale-gitops
+  needs:
+    - job: pubblica
+      artifacts: true
+      optional: true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - apk add --no-cache git yq-go
+    - git clone "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_NAMESPACE}/scaffale-gitops.git" gitops
+    - |
+      for f in digest/*; do
+        [ -f "$f" ] || continue
+        c="$(basename "$f")"
+        DIGEST="$(cat "$f")" yq -i ".$c.digest = strenv(DIGEST)" gitops/envs/staging/values.yaml
+      done
+    - cd gitops
+    - |
+      if git diff --quiet; then echo "Nessun digest nuovo"; exit 0; fi
+      git -c user.name="scaffale CI" -c user.email="ci@scaffale.invalid" \
+        commit -am "staging: le immagini di ${CI_PROJECT_PATH}@${CI_COMMIT_SHORT_SHA}"
+      git push origin HEAD:main
+
+# La produzione non si aggiorna da sola: il job apre una merge request in scaffale-gitops che copia i
+# digest dello staging in envs/production. Il merge, fatto da un Maintainer, è il rilascio.
+# La merge request nasce dal push, con le push option di Git: il CI_JOB_TOKEN non serve per l'API.
+proponi-produzione:
+  stage: consegna
+  image: alpine:3.22.4
+  timeout: 5 minutes
+  resource_group: scaffale-gitops
+  needs: [aggiorna-staging]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - apk add --no-cache git yq-go
+    - git clone "https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_NAMESPACE}/scaffale-gitops.git" gitops
+    - cd gitops
+    - |
+      for c in api catalogo avvisi; do
+        DIGEST="$(yq ".$c.digest" envs/staging/values.yaml)" yq -i ".$c.digest = strenv(DIGEST)" envs/production/values.yaml
+      done
+      if git diff --quiet; then echo "La produzione ha già queste immagini"; exit 0; fi
+      RAMO="produzione/${CI_COMMIT_SHORT_SHA}"
+      git switch -c "$RAMO"
+      git -c user.name="scaffale CI" -c user.email="ci@scaffale.invalid" \
+        commit -am "produzione: le immagini di ${CI_PROJECT_PATH}@${CI_COMMIT_SHORT_SHA}"
+      git push origin "$RAMO" \
+        -o merge_request.create \
+        -o merge_request.target=main \
+        -o merge_request.remove_source_branch \
+        -o merge_request.title="Produzione: le immagini di ${CI_COMMIT_SHORT_SHA}"
