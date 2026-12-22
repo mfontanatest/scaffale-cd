@@ -17,23 +17,23 @@ public class BookRepository {
     public List<Book> search(String text) {
         String pattern = "%" + text.toLowerCase() + "%";
         return jdbc.sql("""
-                        select isbn, title, authors as author, published_year from book
-                        where lower(title) like :pattern or lower(authors) like :pattern
-                        order by authors, title""")
+                        select isbn, title, author, published_year from book
+                        where lower(title) like :pattern or lower(author) like :pattern
+                        order by author, title""")
                 .param("pattern", pattern)
                 .query(Book.class)
                 .list();
     }
 
     public Optional<Book> find(String isbn) {
-        return jdbc.sql("select isbn, title, authors as author, published_year from book where isbn = :isbn")
+        return jdbc.sql("select isbn, title, author, published_year from book where isbn = :isbn")
                 .param("isbn", isbn)
                 .query(Book.class)
                 .optional();
     }
 
     public void insert(Book book) {
-        jdbc.sql("insert into book (isbn, title, authors, published_year) values (:isbn, :title, :author, :year)")
+        jdbc.sql("insert into book (isbn, title, author, published_year) values (:isbn, :title, :author, :year)")
                 .param("isbn", book.isbn())
                 .param("title", book.title())
                 .param("author", book.author())
